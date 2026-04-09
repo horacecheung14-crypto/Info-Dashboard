@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Yuen Long Smart Dashboard v3.0 (Pro)</title>
+    <style>
+        :root {
+            --bg-gradient: linear-gradient(135deg, #e0e5ec 0%, #f5f5f7 100%);
+            --card-bg: rgba(255, 255, 255, 0.85);
+            --card-border: rgba(255, 255, 255, 0.9);
+            --text-main: #1d1d1f;
+            --text-secondary: #86868b;
+            --kmb-red: #E3001B;
+            --mtr-purple: #5E2590;
+            --lrt-orange: #D00107;
+            --alert-red: #ff3b30;
+        }
+
+        body {
+            margin: 0; padding: 15px; box-sizing: border-box;
+            height: 100vh; background: var(--bg-gradient);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft JhengHei", sans-serif;
+            color: var(--text-main); overflow: hidden;
+        }
+
+        .dashboard-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            grid-template-rows: 1fr 1.3fr;
+            gap: 20px; height: 100%;
+        }
+
+        .card {
+            background: var(--card-bg); backdrop-filter: blur(25px);
+            -webkit-backdrop-filter: blur(25px); border-radius: 24px;
+            border: 1px solid var(--card-border);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.05);
+            padding: 20px; display: flex; flex-direction: column;
+            overflow: hidden;
+        }
+
+        h2 {
+            margin-top: 0; font-size: 1.1rem; color: var(--text-secondary);
+            font-weight: 600; padding-bottom: 8px; margin-bottom: 12px;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+            display: flex; justify-content: space-between; align-items: center;
+        }
+
+        .data-list { list-style: none; padding: 0; margin: 0; overflow-y: auto; flex-grow: 1; }
+        .data-item {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 12px 0; border-bottom: 1px solid rgba(0,0,0,0.03);
+        }
+
+        .route-info { display: flex; flex-direction: column; }
+        .route-name { font-weight: bold; font-size: 1.3rem; }
+        .stop-name { font-size: 0.85rem; color: var(--text-secondary); margin-top: 4px; }
+        .eta-time { font-weight: 600; font-size: 1.2rem; text-align: right; }
+        .eta-badge { font-size: 0.75rem; background: #eee; padding: 2px 6px; border-radius: 10px; margin-left: 5px; color: #555;}
+
+        /* 天氣與雷達 */
+        .weather-main { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; }
+        .weather-temp { font-size: 5rem; font-weight: 700; color: var(--text-main); line-height: 1; }
+        .weather-stats { font-size: 1.3rem; color: var(--text-secondary); margin-top: 15px; font-weight: 500; }
+        
+        .radar-container { width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; overflow: hidden; border-radius: 12px;}
+        .radar-img { width: 100%; height: 100%; object-fit: contain; }
+
+        .arriving-soon { color: var(--alert-red); animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.6; } 100% { opacity: 1; } }
+        
+        /* 滾動條美化 */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.1); border-radius: 10px; }
+    </style>
+</head>
+<body>
+
+    <div class="dashboard-container">
+        <div class="card">
+            <h2>📍 元朗區即時氣溫 <span id="weather-time" style="font-size:0.8rem; font-weight:normal;"></span></h2>
+            <div class="weather-main">
+                <div class="weather-temp" id="current-temp">--°C</div>
+                <div class="weather-stats">
+                    高低溫: <span id="max-temp">--</span>° / <span id="min-temp">--</span>°
+                </div>
+                <div class="weather-stats" style="font-size: 1rem; color: #0071e3;">☔ 降雨概率: <span id="pop-chance">--</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🌧️ 天文台 256 公里雷達圖</h2>
+            <div class="radar-container">
+                <img src="https://www.hko.gov.hk/wxinfo/radars/radar_256_n_animated.gif" id="radar-img" class="radar-img" alt="雷達圖載入中" onerror="this.src='https://www.hko.gov.hk/wxinfo/radars/radar_256.png'; this.onerror=null;">
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>🚌 九巴即時到站 (276A/276P/268X)</h2>
+            <ul class="data-list" id="kmb-list"><li>載入中...</li></ul>
+        </div>
+
+        <div class="card">
+            <h2>🚈 港鐵巴士 (K65) & 輕鐵 (坑尾村站)</h2>
+            <ul class="data-list" id="mtr-list"><li>載入中...</li></ul>
+        </div>
+    </div>
+
+    <script>
+        // === 1. 九巴 (KMB) API ===
+        async function fetchKMB() {
+            // 嚴謹定義方向：O (Outbound 去程), I (Inbound 回程)
+            const stops = [
+                { id: 'TN581', routes: ['276A'], stopName: '天耀邨耀民樓', dir: 'O' },
+                { id: 'YL364', routes: ['276P', '268X'], stopName: '塘坊村站', dir: 'O' }
+            ];
+            
+            let html = '';
+            for (const s of stops) {
+                try {
+                    const res = await fetch(`https://data.etabus.gov.hk/v1/transport/kmb/stop-eta/${s.id}`);
+                    const json = await res.json();
+                    
+                    s.routes.forEach(r => {
+                        // 高層次優化：過濾路線、方向，並且確保 eta 不為 null
+                        let etas = json.data.filter(item => item.route === r && item.dir === s.dir && item.eta);
+                        
+                        // 確保取到的是最快到達的一班車 (根據時間排序)
+                        etas.sort((a, b) => new Date(a.eta) - new Date(b.eta));
+                        const next = etas[0];
+                        
+                        let display = "無班次";
+                        let soon = false;
+                        let dest = "目的地";
+
+                        if (next) {
+                            dest = next.dest_tc; // 目的地
+                            const mins = Math.max(0, Math.floor((new Date(next.eta) - new Date()) / 60000));
+                            display = mins === 0 ? "即將抵達" : mins + " 分鐘";
+                            if (mins <= 3) soon = true;
+                        }
+
+                        html += `
+                            <li class="data-item">
+                                <div class="route-info">
+                                    <span class="route-name" style="color: var(--kmb-red);">${r}</span>
+                                    <span class="stop-name">${s.stopName} 往 ${dest}</span>
+                                </div>
+                                <div class="eta-time ${soon ? 'arriving-soon' : ''}">${display}</div>
+                            </li>`;
+                    });
+                } catch (e) { console.error("KMB Error:", e); }
+            }
+            document.getElementById('kmb-list').innerHTML = html || "<li>無法獲取九巴數據</li>";
+        }
+
+        // === 2. 港鐵巴士與輕鐵 (MTR & LRT) ===
+        async function fetchMTR() {
+            let html = '';
+
+            // --- A. 港鐵巴士 K65 (精準對接 MTR Bus API) ---
+            try {
+                // 必須帶入 language 和 routeName 參數
+                const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/bus/getSchedule?language=zh&routeName=K65`);
+                const json = await res.json();
+                
+                // 使用精確的車站 ID
+                const stopData = json.busStop.find(s => s.busStopId === 'K65-D120');
+                
+                if (stopData && stopData.bus && stopData.bus.length > 0) {
+                    stopData.bus.forEach(b => {
+                        // 使用官方文件定義的 arrivalTimeText 與 isScheduled
+                        const timeText = b.arrivalTimeText;
+                        const badge = b.isScheduled === "0" ? "實時" : "預計"; 
+                        
+                        html += `
+                        <li class="data-item">
+                            <div class="route-info">
+                                <span class="route-name" style="color: var(--mtr-purple);">K65</span>
+                                <span class="stop-name">坑尾村站 <span class="eta-badge">${badge}</span></span>
+                            </div>
+                            <div class="eta-time">${timeText}</div>
+                        </li>`;
+                    });
+                }
+            } catch (e) { console.error("K65 Error:", e); }
+
+            // --- B. 輕鐵 751 / 761P (全月台掃描邏輯) ---
+            try {
+                // 坑尾村站 ID = 440
+                const res = await fetch(`https://rt.data.gov.hk/v1/transport/mtr/lrt/getSchedule?station_id=440`);
+                const json = await res.json();
+                
+                if (json.platform_list) {
+                    json.platform_list.forEach(p => {
+                        if (p.route_list) {
+                            p.route_list.forEach(r => {
+                                // 同時捕捉 751 與 761P，無論在哪個月台
+                                if (r.route_no === '751' || r.route_no === '761P') {
+                                    html += `
+                                    <li class="data-item">
+                                        <div class="route-info">
+                                            <span class="route-name" style="color: var(--lrt-orange);">輕鐵 ${r.route_no}</span>
+                                            <span class="stop-name">坑尾村 (${p.platform_id}號月台) 往 ${r.dest_ch}</span>
+                                        </div>
+                                        <div class="eta-time">${r.time_ch}</div>
+                                    </li>`;
+                                }
+                            });
+                        }
+                    });
+                }
+            } catch (e) { console.error("LRT Error:", e); }
+
+            document.getElementById('mtr-list').innerHTML = html || "<li>暫無港鐵班次資料</li>";
+        }
+
+        // === 3. 天氣與雷達圖 ===
+        async function fetchWeather() {
+            try {
+                const r1 = await fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=rhrread&lang=tc');
+                const d1 = await r1.json();
+                const yl = d1.temperature.data.find(i => i.place === '元朗公園');
+                if (yl) document.getElementById('current-temp').innerText = yl.value + "°C";
+
+                const r2 = await fetch('https://data.weather.gov.hk/weatherAPI/opendata/weather.php?dataType=fnd&lang=tc');
+                const d2 = await r2.json();
+                const today = d2.weatherForecast[0];
+                document.getElementById('max-temp').innerText = today.forecastMaxtemp.value;
+                document.getElementById('min-temp').innerText = today.forecastMintemp.value;
+                document.getElementById('pop-chance').innerText = today.forecastPSR || "低";
+                
+                // 更新時間戳記
+                const now = new Date();
+                document.getElementById('weather-time').innerText = `(更新於 ${now.getHours().toString().padStart(2, '0')}:${now.getMinutes().toString().padStart(2, '0')})`;
+            } catch (e) { console.error("Weather Error:", e); }
+        }
+
+        function refreshRadar() {
+            const radarImg = document.getElementById('radar-img');
+            if (radarImg) {
+                const timestamp = new Date().getTime();
+                radarImg.src = `https://www.hko.gov.hk/wxinfo/radars/radar_256_n_animated.gif?t=${timestamp}`;
+            }
+        }
+
+        // === 4. 系統初始化與定時器 ===
+        function init() {
+            fetchKMB();
+            fetchMTR();
+            fetchWeather();
+            
+            // 設定更新頻率
+            setInterval(fetchKMB, 30000);        // 九巴：每 30 秒更新
+            setInterval(fetchMTR, 30000);        // 港鐵：每 30 秒更新
+            setInterval(fetchWeather, 300000);   // 天氣：每 5 分鐘更新
+            setInterval(refreshRadar, 600000);   // 雷達：每 10 分鐘強制刷新緩存
+        }
+        
+        window.onload = init;
+    </script>
+</body>
+</html>
